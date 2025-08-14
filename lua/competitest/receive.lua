@@ -321,21 +321,36 @@ function storage_utils.eval_receive_modifiers(str, task, file_extension, remove_
 		contest = string.lower(contest)
 
 		if judge == "codeforces" then
-			local edu_round = string.match(contest, "educational.-round%s*(%d+)")
+			local edu_round
+			for num in contest:gmatch("educational.-round%s*(%d+)") do
+				edu_round = num
+			end
+
 			if edu_round then
 				contest = "edu round " .. edu_round
 			else
-				local round = string.match(contest, "round%s*(%d+)")
+				local round
+				for num in contest:gmatch("round%s*(%d+)") do
+					round = num
+				end
 				if round then
 					contest = "round " .. round
 				end
 			end
 		elseif judge == "atcoder" then
-			local beg_round = string.match(contest, "beginner.-contest%s*(%d+)")
+			local beg_round
+			for num in contest:gmatch("beginner.-contest%s*(%d+)") do
+				beg_round = num
+			end
+
 			if beg_round then
 				contest = "beg round " .. beg_round
 			else
-				local round = string.match(contest, "contest%s*(%d+)")
+				local round
+				for num in contest:gmatch("contest%s*(%d+)") do
+					round = num
+				end
+
 				if round then
 					contest = "reg round " .. round
 				end
