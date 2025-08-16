@@ -563,13 +563,15 @@ function storage_utils.store_contest(tasks, cfg, finished)
 			local_cfg.floating_border,
 			not local_cfg.received_contests_prompt_extension,
 			function(file_extension)
+				opened = false
 				for _, task in ipairs(tasks) do
 					local problem_path = storage_utils.eval_path(local_cfg.received_contests_problems_path, task, file_extension)
 					if problem_path then
 						local filepath = directory .. "/" .. problem_path
 						storage_utils.store_received_task_config(filepath, true, task, local_cfg)
-						if local_cfg.open_received_contests then
+						if local_cfg.open_received_contests and not opened then
 							vim.api.nvim_command("edit " .. vim.fn.fnameescape(filepath))
+							opened = true
 						end
 					else
 						utils.notify("'received_contests_problems_path' evaluation failed for task '" .. task.name .. "'")
