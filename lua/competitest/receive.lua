@@ -309,51 +309,35 @@ end
 ---@return string? # the converted string, or `nil` on failure
 function storage_utils.eval_receive_modifiers(str, task, file_extension, remove_illegal_characters, date_format)
 	local judge, contest
-	local hyphen = string.find(task.group, " - ", 1, true)
+	local hyphen = string.find(contest_name, " - ", 1, true)
+
 	if not hyphen then
-		judge = task.group
+		judge = contest_name
 		contest = "unknown_contest"
 	else
-		judge = string.sub(task.group, 1, hyphen - 1)
-		contest = string.sub(task.group, hyphen + 3)
-
-		judge = string.lower(judge)
-		contest = string.lower(contest)
+		judge = string.lower(string.sub(contest_name, 1, hyphen - 1))
+		contest = string.lower(string.sub(contest_name, hyphen + 3))
 
 		if judge == "codeforces" then
-			local edu_round
-			for num in contest:gmatch("educational.-round%s*(%d+)") do
-				edu_round = num
-			end
+			local edu_round = contest:match("educational.-codeforces.-round%s*(%d+)")
+			local cf_round = contest:match("codeforces.-round%s*(%d+)")
+			local specific_round = contest:match("^(%a+.-round%s*%d+)")
 
 			if edu_round then
 				contest = "edu round " .. edu_round
-			else
-				local round
-				for num in contest:gmatch("round%s*(%d+)") do
-					round = num
-				end
-				if round then
-					contest = "round " .. round
-				end
+			elseif cf_round then
+				contest = "round " .. cf_round
+			elseif specific_round then
+				contest = specific_round
 			end
 		elseif judge == "atcoder" then
-			local beg_round
-			for num in contest:gmatch("beginner.-contest%s*(%d+)") do
-				beg_round = num
-			end
+			local beg_round = contest:match("beginner.-contest%s*(%d+)")
+			local round = contest:match("contest%s*(%d+)")
 
 			if beg_round then
 				contest = "beg round " .. beg_round
-			else
-				local round
-				for num in contest:gmatch("contest%s*(%d+)") do
-					round = num
-				end
-
-				if round then
-					contest = "reg round " .. round
-				end
+			elseif round then
+				contest = "reg round " .. round
 			end
 		end
 	end
