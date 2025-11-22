@@ -320,11 +320,14 @@ function storage_utils.eval_receive_modifiers(str, task, file_extension, remove_
 
 		if judge == "codeforces" then
 			local edu_round = contest:match("educational.-codeforces.-round%s*(%d+)")
+			local global_round = contest:match("codeforces.-global.-round%s*(%d+)")
 			local cf_round = contest:match("codeforces.-round%s*(%d+)")
 			local specific_round = contest:match("^(%a+.-round%s*%d+)")
 
 			if edu_round then
 				contest = "edu round " .. edu_round
+			elseif global_round then
+				contest = "global round " .. global_round
 			elseif cf_round then
 				contest = "round " .. cf_round
 			elseif specific_round then
