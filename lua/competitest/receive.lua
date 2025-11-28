@@ -309,10 +309,10 @@ end
 ---@return string? # the converted string, or `nil` on failure
 function storage_utils.eval_receive_modifiers(str, task, file_extension, remove_illegal_characters, date_format)
 	local judge, contest
-	local hyphen = string.find(contest_name, " - ", 1, true)
+	local hyphen = string.find(task.group, " - ", 1, true)
 
 	if not hyphen then
-		judge = contest_name
+		judge = task.group
 		contest = "unknown_contest"
 	else
 		judge = string.lower(string.sub(contest_name, 1, hyphen - 1))
