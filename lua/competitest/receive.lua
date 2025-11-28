@@ -315,8 +315,8 @@ function storage_utils.eval_receive_modifiers(str, task, file_extension, remove_
 		judge = task.group
 		contest = "unknown_contest"
 	else
-		judge = string.lower(string.sub(contest_name, 1, hyphen - 1))
-		contest = string.lower(string.sub(contest_name, hyphen + 3))
+		judge = string.lower(string.sub(task.group, 1, hyphen - 1))
+		contest = string.lower(string.sub(task.group, hyphen + 3))
 
 		if judge == "codeforces" then
 			local edu_round = contest:match("educational.-codeforces.-round%s*(%d+)")
