@@ -207,7 +207,8 @@ end
 ---@return string # absolute path of testcases directory
 local function buf_get_testcases_path(bufnr)
 	return vim.api.nvim_buf_call(bufnr, function()
-		return vim.fn.expand("%:p:h") .. "/" .. gbc(bufnr).testcases_directory .. "/"
+		local base_dir = vim.fn.expand("%:p:h")
+		return utils.resolve_config_path(gbc(bufnr).testcases_directory, base_dir) .. "/"
 	end)
 end
 
