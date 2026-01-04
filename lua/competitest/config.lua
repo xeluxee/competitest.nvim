@@ -279,6 +279,8 @@ function M.update_config_table(cfg_tbl, opts)
 			new_config.run_command[lang].args = cmd.args
 		end
 	end
+	-- Normalize path-related options for global setup configuration
+	new_config = M.normalize_path_config(new_config)
 	return new_config
 end
 
@@ -289,6 +291,43 @@ M.current_setup = nil
 ---Buffer configurations
 ---@type table<integer, competitest.Config>
 M.buffer_configs = {}
+
+---Normalize path-related configuration options
+---Expands ~ to home directory in path configuration options
+---@param cfg competitest.Config configuration to normalize
+---@return competitest.Config # configuration with normalized paths
+function M.normalize_path_config(cfg)
+	local utils = require("competitest.utils")
+
+	-- These options can contain absolute or ~ paths that should be expanded
+	-- They are NOT relative to current file, so we normalize them during config loading
+	local absolute_path_options = {
+		"received_problems_path",
+		"received_contests_directory",
+		"received_contests_problems_path",
+	}
+
+	for _, opt in ipairs(absolute_path_options) do
+		if cfg[opt] and type(cfg[opt]) == "string" then
+			cfg[opt] = utils.normalize_path(cfg[opt])
+		end
+	end
+
+	-- Handle template_file which can be false, string, or table
+	if cfg.template_file then
+		if type(cfg.template_file) == "string" then
+			cfg.template_file = utils.normalize_path(cfg.template_file)
+		elseif type(cfg.template_file) == "table" then
+			for ext, path in pairs(cfg.template_file) do
+				if type(path) == "string" then
+					cfg.template_file[ext] = utils.normalize_path(path)
+				end
+			end
+		end
+	end
+
+	return cfg
+end
 
 ---Load local configuration for given directory
 ---@param directory string
@@ -305,6 +344,8 @@ function M.load_local_config(directory)
 				utils.notify("load_buffer_config: '" .. config_file .. "' doesn't return a table.")
 				return nil
 			end
+			-- Normalize path-related configuration options
+			local_config = M.normalize_path_config(local_config)
 			return local_config
 		end
 		directory = vim.fn.fnamemodify(directory, ":h")

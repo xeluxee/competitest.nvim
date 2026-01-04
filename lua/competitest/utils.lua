@@ -113,6 +113,45 @@ function M.buf_eval_string(bufnr, str, tcnum)
 	return M.eval_string(vim.api.nvim_buf_get_name(bufnr), str)
 end
 
+---Expand and normalize a file path
+---Expands `~` to home directory and converts to absolute path
+---@param path string file path to expand and normalize
+---@return string # expanded and normalized absolute path
+function M.normalize_path(path)
+	-- Expand ~ to home directory
+	local expanded_path = path
+	if string.sub(path, 1, 1) == "~" then
+		expanded_path = luv.os_homedir() .. string.sub(path, 2)
+	end
+
+	-- Convert to absolute path
+	local absolute_path = vim.fn.fnamemodify(expanded_path, ":p")
+
+	-- Normalize path (resolve . and .., remove redundant separators)
+	local normalized = luv.fs_realpath(absolute_path)
+	return normalized or absolute_path
+end
+
+---Resolve a path configuration option that can be relative or absolute
+---If path starts with ~ or /, treat it as absolute and expand ~
+---Otherwise, return it as-is to be treated as relative to base directory
+---@param path string path from configuration
+---@param base_dir string base directory for relative paths
+---@return string # resolved path
+function M.resolve_config_path(path, base_dir)
+	if not path or path == "" then
+		return base_dir
+	end
+
+	-- If path starts with ~ or /, it's absolute
+	if string.sub(path, 1, 1) == "~" or string.sub(path, 1, 1) == "/" then
+		return M.normalize_path(path)
+	end
+
+	-- Otherwise, it's relative to base_dir
+	return base_dir .. "/" .. path
+end
+
 ---Returns `true` if the given file exists, `false` otherwise
 ---@param filepath string
 ---@return boolean
