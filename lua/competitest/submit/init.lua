@@ -259,6 +259,7 @@ function M.poll_submission_status(provider, submission_id)
 	local luv = vim.uv and vim.uv or vim.loop
 	local poll_count = 0
 	local max_polls = 240 -- 240 * 250ms = 60 seconds max
+	local completed = false -- Flag to ensure we only notify once
 
 	-- Build submission URL (provider-specific)
 	local submission_url = nil
@@ -270,10 +271,16 @@ function M.poll_submission_status(provider, submission_id)
 
 	local timer = luv.new_timer()
 	local function poll()
+		-- Don't poll if already completed
+		if completed then
+			return
+		end
+
 		poll_count = poll_count + 1
 
 		-- Stop after max polls
 		if poll_count > max_polls then
+			completed = true
 			if timer and not timer:is_closing() then
 				timer:stop()
 				timer:close()
@@ -283,8 +290,13 @@ function M.poll_submission_status(provider, submission_id)
 		end
 
 		provider.get_status(submission_id, function(status)
+			if completed then
+				return
+			end
+
 			if not status then
 				-- Failed to get status, stop polling
+				completed = true
 				vim.schedule(function()
 					if timer and not timer:is_closing() then
 						timer:stop()
@@ -296,6 +308,7 @@ function M.poll_submission_status(provider, submission_id)
 
 			-- Check if judging is complete
 			if status.done then
+				completed = true
 				vim.schedule(function()
 					if timer and not timer:is_closing() then
 						timer:stop()
