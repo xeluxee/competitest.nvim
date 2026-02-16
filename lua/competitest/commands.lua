@@ -77,6 +77,16 @@ function M.command(arguments)
 				M.receive(args[2])
 			end
 		end,
+		submit = function()
+			-- submit [provider] [problem_id]
+			-- Examples:
+			--   :CompetiTest submit           -> prompt for provider
+			--   :CompetiTest submit kattis    -> use kattis provider
+			--   :CompetiTest submit kattis hello -> use kattis, explicit problem_id
+			local provider_name = args[2]
+			local problem_id = args[3]
+			M.submit(provider_name, problem_id)
+		end,
 	}
 
 	local sub = subcommands[args[1]]
@@ -310,6 +320,21 @@ function M.receive(mode)
 	if error then
 		utils.notify("receive: " .. error .. ".")
 	end
+end
+
+---Submit a solution to an online judge
+---@param provider_name string? name of the provider to use (e.g., "kattis")
+---@param problem_id string? explicit problem ID (if not auto-detected from filename)
+function M.submit(provider_name, problem_id)
+	local bufnr = api.nvim_get_current_buf()
+	config.load_buffer_config(bufnr)
+
+	local submit = require("competitest.submit")
+	local opts = {
+		problem_id = problem_id,
+	}
+
+	submit.submit(provider_name, bufnr, opts)
 end
 
 return M
