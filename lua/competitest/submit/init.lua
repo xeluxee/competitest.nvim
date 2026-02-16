@@ -153,25 +153,23 @@ function M.submit_multiple(provider_name, files, opts)
 		return false
 	end
 
-	-- Show status window immediately with "Submitting..." message
-	local ui = require("competitest.submit.ui")
-	local status_win = ui.show_submission_progress()
-	status_win:update("Submitting " .. #files .. " file(s)...")
+	-- Show initial notification
+	utils.notify("Submitting...", "INFO")
 
 	-- Perform the submission asynchronously
 	provider.submit_multiple(files, opts, function(result)
 		if result.success then
-			utils.notify("Submitted successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
+			local msg = "Submitted successfully!"
+			if result.submission_id then
+				msg = msg .. " (ID: " .. result.submission_id .. ")"
+			end
+			utils.notify(msg, "INFO")
 
-			-- If provider supports status tracking and we have a submission ID, start tracking
+			-- If provider supports status tracking and we have a submission ID, start background polling
 			if provider.get_status and result.submission_id then
-				status_win:set_submission_id(result.submission_id)
-				ui.start_status_polling(provider, result.submission_id, status_win)
-			else
-				status_win:close()
+				M.poll_submission_status(provider, result.submission_id)
 			end
 		else
-			status_win:close()
 			utils.notify("Submission failed: " .. result.message, "ERROR")
 			if result.error then
 				utils.notify(result.error, "ERROR")
@@ -227,25 +225,23 @@ function M.submit(provider_name, bufnr, opts)
 		return false
 	end
 
-	-- Show status window immediately with "Submitting..." message
-	local ui = require("competitest.submit.ui")
-	local status_win = ui.show_submission_progress()
-	status_win:update("Submitting...")
+	-- Show initial notification
+	utils.notify("Submitting...", "INFO")
 
 	-- Perform the submission asynchronously
 	provider.submit(bufnr, opts, function(result)
 		if result.success then
-			utils.notify("Submitted successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
+			local msg = "Submitted successfully!"
+			if result.submission_id then
+				msg = msg .. " (ID: " .. result.submission_id .. ")"
+			end
+			utils.notify(msg, "INFO")
 
-			-- If provider supports status tracking and we have a submission ID, start tracking
+			-- If provider supports status tracking and we have a submission ID, start background polling
 			if provider.get_status and result.submission_id then
-				status_win:set_submission_id(result.submission_id)
-				ui.start_status_polling(provider, result.submission_id, status_win)
-			else
-				status_win:close()
+				M.poll_submission_status(provider, result.submission_id)
 			end
 		else
-			status_win:close()
 			utils.notify("Submission failed: " .. result.message, "ERROR")
 			if result.error then
 				utils.notify(result.error, "ERROR")
@@ -254,6 +250,82 @@ function M.submit(provider_name, bufnr, opts)
 	end)
 
 	return true -- async operation started
+end
+
+---Poll submission status in background and show final notification
+---@param provider competitest.SubmitProvider
+---@param submission_id string
+function M.poll_submission_status(provider, submission_id)
+	local luv = vim.uv and vim.uv or vim.loop
+	local poll_count = 0
+	local max_polls = 240 -- 240 * 250ms = 60 seconds max
+
+	-- Build submission URL (provider-specific)
+	local submission_url = nil
+	if provider.name == "kattis" then
+		-- Get the kattis config to build URL
+		local kattis = require("competitest.submit.providers.kattis")
+		submission_url = string.format("https://open.kattis.com/submissions/%s", submission_id)
+	end
+
+	local timer = luv.new_timer()
+	local function poll()
+		poll_count = poll_count + 1
+
+		-- Stop after max polls
+		if poll_count > max_polls then
+			if timer and not timer:is_closing() then
+				timer:stop()
+				timer:close()
+			end
+			utils.notify("Submission status polling timed out", "WARN")
+			return
+		end
+
+		provider.get_status(submission_id, function(status)
+			if not status then
+				-- Failed to get status, stop polling
+				vim.schedule(function()
+					if timer and not timer:is_closing() then
+						timer:stop()
+						timer:close()
+					end
+				end)
+				return
+			end
+
+			-- Check if judging is complete
+			if status.done then
+				vim.schedule(function()
+					if timer and not timer:is_closing() then
+						timer:stop()
+						timer:close()
+					end
+
+					-- Build final notification message
+					local msg = status.status_text
+					if submission_url then
+						msg = msg .. " - View: " .. submission_url
+					end
+
+					-- Choose notification level based on result
+					local level = "INFO"
+					if status.status_text:match("Accept") then
+						level = "INFO" -- Accepted (will appear green/positive in snacks.nvim)
+					elseif status.status_text:match("Wrong") or status.status_text:match("Time Limit") or status.status_text:match("Memory Limit") then
+						level = "WARN" -- Wrong/TLE/MLE (will appear yellow/orange)
+					else
+						level = "ERROR" -- Compilation errors, runtime errors (will appear red)
+					end
+
+					utils.notify(msg, level)
+				end)
+			end
+		end)
+	end
+
+	-- Poll every 250ms
+	timer:start(250, 250, vim.schedule_wrap(poll))
 end
 
 -- Load all providers when module is first required
