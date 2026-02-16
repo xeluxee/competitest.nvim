@@ -31,9 +31,11 @@ local M = {}
 ---All providers must implement this interface
 ---@class competitest.SubmitProvider
 ---@field name string provider name (e.g., "kattis", "codeforces")
+---@field supports_multiple_files boolean whether this provider supports multi-file submissions
 ---@field setup fun(config: table): boolean, string? validate and store provider configuration
 ---@field can_submit fun(bufnr: integer, opts: competitest.SubmitOptions): boolean, string? check if this provider can handle the submission
 ---@field submit fun(bufnr: integer, opts: competitest.SubmitOptions): competitest.SubmissionResult perform the submission
+---@field submit_multiple fun(files: string[], opts: competitest.SubmitOptions): competitest.SubmissionResult? perform multi-file submission (optional)
 ---@field get_status fun(submission_id: string): competitest.SubmissionStatus? get status of a submission (optional, for live tracking)
 
 ---Registry of all registered submit providers
@@ -101,6 +103,74 @@ function M.load_providers()
 				M.register_provider(provider)
 			end
 		end
+	end
+end
+
+---Submit multiple files using the specified provider
+---@param provider_name string? name of provider to use (if nil, will prompt user)
+---@param files string[] list of file paths to submit
+---@param opts competitest.SubmitOptions? submission options
+---@return boolean success
+function M.submit_multiple(provider_name, files, opts)
+	opts = opts or {}
+
+	-- If no provider specified, prompt user
+	if not provider_name then
+		local provider_names = M.list_providers()
+		if #provider_names == 0 then
+			utils.notify("No submit providers registered", "ERROR")
+			return false
+		end
+
+		if #provider_names == 1 then
+			provider_name = provider_names[1]
+		else
+			vim.ui.select(provider_names, {
+				prompt = "Select submit provider:",
+			}, function(choice)
+				if choice then
+					M.submit_multiple(choice, files, opts)
+				end
+			end)
+			return true
+		end
+	end
+
+	local provider = M.get_provider(provider_name)
+	if not provider then
+		utils.notify("Submit provider '" .. provider_name .. "' not found", "ERROR")
+		return false
+	end
+
+	-- Check if provider supports multi-file submissions
+	if not provider.supports_multiple_files then
+		utils.notify("Provider '" .. provider_name .. "' does not support multi-file submissions", "ERROR")
+		return false
+	end
+
+	if not provider.submit_multiple then
+		utils.notify("Provider '" .. provider_name .. "' does not implement submit_multiple", "ERROR")
+		return false
+	end
+
+	-- Perform the submission
+	local result = provider.submit_multiple(files, opts)
+
+	if result.success then
+		utils.notify("Submitted " .. #files .. " files successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
+
+		-- If provider supports status tracking and we have a submission ID, start tracking
+		if provider.get_status and result.submission_id then
+			local ui = require("competitest.submit.ui")
+			ui.show_submission_status(provider, result.submission_id)
+		end
+		return true
+	else
+		utils.notify("Submission failed: " .. result.message, "ERROR")
+		if result.error then
+			utils.notify(result.error, "ERROR")
+		end
+		return false
 	end
 end
 

@@ -85,7 +85,14 @@ function M.command(arguments)
 			--   :CompetiTest submit kattis hello -> use kattis, explicit problem_id
 			local provider_name = args[2]
 			local problem_id = args[3]
-			M.submit(provider_name, problem_id)
+			M.submit(provider_name, problem_id, false)
+		end,
+		submit_multiple = function()
+			-- submit_multiple [provider] [problem_id]
+			-- Opens file picker to select multiple files to submit
+			local provider_name = args[2]
+			local problem_id = args[3]
+			M.submit(provider_name, problem_id, true)
 		end,
 	}
 
@@ -325,7 +332,8 @@ end
 ---Submit a solution to an online judge
 ---@param provider_name string? name of the provider to use (e.g., "kattis")
 ---@param problem_id string? explicit problem ID (if not auto-detected from filename)
-function M.submit(provider_name, problem_id)
+---@param multi_file boolean if true, show file picker for multi-file submission
+function M.submit(provider_name, problem_id, multi_file)
 	local bufnr = api.nvim_get_current_buf()
 	config.load_buffer_config(bufnr)
 
@@ -334,7 +342,25 @@ function M.submit(provider_name, problem_id)
 		problem_id = problem_id,
 	}
 
-	submit.submit(provider_name, bufnr, opts)
+	if multi_file then
+		-- Check if provider supports multi-file submissions
+		local provider = submit.get_provider(provider_name)
+		if provider and not provider.supports_multiple_files then
+			utils.notify("Provider '" .. provider_name .. "' does not support multi-file submissions", "ERROR")
+			return
+		end
+
+		-- Show file picker
+		local ui = require("competitest.submit.ui")
+		ui.show_file_picker(bufnr, function(files)
+			if files and #files > 0 then
+				submit.submit_multiple(provider_name, files, opts)
+			end
+		end)
+	else
+		-- Single file submission
+		submit.submit(provider_name, bufnr, opts)
+	end
 end
 
 return M
