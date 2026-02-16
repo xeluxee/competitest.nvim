@@ -106,11 +106,10 @@ function M.load_providers()
 	end
 end
 
----Submit multiple files using the specified provider
+---Submit multiple files using the specified provider (async)
 ---@param provider_name string? name of provider to use (if nil, will prompt user)
 ---@param files string[] list of file paths to submit
 ---@param opts competitest.SubmitOptions? submission options
----@return boolean success
 function M.submit_multiple(provider_name, files, opts)
 	opts = opts or {}
 
@@ -119,7 +118,7 @@ function M.submit_multiple(provider_name, files, opts)
 		local provider_names = M.list_providers()
 		if #provider_names == 0 then
 			utils.notify("No submit providers registered", "ERROR")
-			return false
+			return
 		end
 
 		if #provider_names == 1 then
@@ -132,53 +131,147 @@ function M.submit_multiple(provider_name, files, opts)
 					M.submit_multiple(choice, files, opts)
 				end
 			end)
-			return true
+			return
 		end
 	end
 
 	local provider = M.get_provider(provider_name)
 	if not provider then
 		utils.notify("Submit provider '" .. provider_name .. "' not found", "ERROR")
-		return false
+		return
 	end
 
 	-- Check if provider supports multi-file submissions
 	if not provider.supports_multiple_files then
 		utils.notify("Provider '" .. provider_name .. "' does not support multi-file submissions", "ERROR")
-		return false
+		return
 	end
 
 	if not provider.submit_multiple then
 		utils.notify("Provider '" .. provider_name .. "' does not implement submit_multiple", "ERROR")
-		return false
+		return
 	end
 
-	-- Perform the submission
-	local result = provider.submit_multiple(files, opts)
+	-- Show status window immediately
+	local ui = require("competitest.submit.ui")
+	local status_win = ui.create_status_window("Submission")
 
-	if result.success then
-		utils.notify("Submitted " .. #files .. " files successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
+	status_win:update({
+		"Preparing submission...",
+		"Files: " .. #files,
+		"",
+		"⏳ Please wait...",
+	})
 
-		-- If provider supports status tracking and we have a submission ID, start tracking
-		if provider.get_status and result.submission_id then
-			local ui = require("competitest.submit.ui")
-			ui.show_submission_status(provider, result.submission_id)
+	-- Perform the async submission
+	provider.submit_multiple(files, opts, function(result)
+		if status_win:is_closed() then
+			return
 		end
-		return true
-	else
-		utils.notify("Submission failed: " .. result.message, "ERROR")
-		if result.error then
-			utils.notify(result.error, "ERROR")
+
+		if result.success then
+			-- If provider supports status tracking and we have a submission ID, start tracking
+			if provider.get_status and result.submission_id then
+				status_win:update({
+					"Submission ID: " .. result.submission_id,
+					"Status: Checking status...",
+					"",
+					"⏳ Please wait...",
+				})
+
+				-- Poll submission status
+				local timer = vim.loop.new_timer()
+				status_win:set_timer(timer)
+
+				local function update_status()
+					if status_win:is_closed() then
+						timer:stop()
+						return
+					end
+
+					provider.get_status(result.submission_id, function(status)
+						if status_win:is_closed() then
+							timer:stop()
+							return
+						end
+
+						if not status then
+							status_win:close()
+							utils.notify("Failed to get submission status", "ERROR")
+							timer:stop()
+							return
+						end
+
+						-- Build status display
+						local lines = {
+							"Submission ID: " .. result.submission_id,
+							"Status: " .. status.status_text,
+							"",
+						}
+
+						if status.test_cases_total and status.test_cases_total > 0 then
+							local progress = ""
+							if status.test_results then
+								for _, res in ipairs(status.test_results) do
+									if res == "AC" or res == "Accepted" then
+										progress = progress .. "✓"
+									elseif res == "WA" or res == "Wrong Answer" then
+										progress = progress .. "✗"
+									elseif res == "TLE" or res == "Time Limit Exceeded" then
+										progress = progress .. "T"
+									elseif res == "Running" then
+										progress = progress .. "?"
+									else
+										progress = progress .. "-"
+									end
+								end
+							end
+							table.insert(lines, string.format("Test cases: [%s] %d / %d", progress, status.test_cases_done or 0, status.test_cases_total))
+						end
+
+						status_win:update(lines)
+
+						-- Stop polling if done
+						if status.done then
+							timer:stop()
+							utils.notify("Submission complete: " .. status.status_text, status.status_text:match("Accept") and "INFO" or "WARN")
+
+							local cfg = require("competitest.config").get_global_config()
+							if cfg.submit and cfg.submit.ui and cfg.submit.ui.auto_close_on_success then
+								if status.status_text:match("Accept") then
+									vim.defer_fn(function()
+										status_win:close()
+									end, 3000)
+								end
+							end
+						end
+					end)
+				end
+
+				-- Initial update
+				update_status()
+
+				-- Poll every 250ms
+				timer:start(250, 250, vim.schedule_wrap(update_status))
+			else
+				-- No status tracking, just show success
+				status_win:close()
+				utils.notify("Submitted " .. #files .. " files successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
+			end
+		else
+			status_win:close()
+			utils.notify("Submission failed: " .. result.message, "ERROR")
+			if result.error then
+				utils.notify(result.error, "ERROR")
+			end
 		end
-		return false
-	end
+	end)
 end
 
----Submit a solution using the specified provider
+---Submit a solution using the specified provider (async)
 ---@param provider_name string? name of provider to use (if nil, will prompt user)
 ---@param bufnr integer buffer number to submit
 ---@param opts competitest.SubmitOptions? submission options
----@return boolean success
 function M.submit(provider_name, bufnr, opts)
 	opts = opts or {}
 
@@ -187,7 +280,7 @@ function M.submit(provider_name, bufnr, opts)
 		local provider_names = M.list_providers()
 		if #provider_names == 0 then
 			utils.notify("No submit providers registered", "ERROR")
-			return false
+			return
 		end
 
 		if #provider_names == 1 then
@@ -202,42 +295,136 @@ function M.submit(provider_name, bufnr, opts)
 					M.submit(choice, bufnr, opts)
 				end
 			end)
-			return true -- async, actual result will come later
+			return
 		end
 	end
 
 	local provider = M.get_provider(provider_name)
 	if not provider then
 		utils.notify("Submit provider '" .. provider_name .. "' not found", "ERROR")
-		return false
+		return
 	end
 
 	-- Check if provider can handle this submission
 	local can_submit, reason = provider.can_submit(bufnr, opts)
 	if not can_submit then
 		utils.notify("Cannot submit: " .. (reason or "unknown error"), "ERROR")
-		return false
+		return
 	end
 
-	-- Perform the submission
-	local result = provider.submit(bufnr, opts)
+	-- Show status window immediately
+	local ui = require("competitest.submit.ui")
+	local status_win = ui.create_status_window("Submission")
 
-	if result.success then
-		utils.notify("Submitted successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
+	status_win:update({
+		"Preparing submission...",
+		"",
+		"⏳ Please wait...",
+	})
 
-		-- If provider supports status tracking and we have a submission ID, start tracking
-		if provider.get_status and result.submission_id then
-			local ui = require("competitest.submit.ui")
-			ui.show_submission_status(provider, result.submission_id)
+	-- Perform the async submission
+	provider.submit(bufnr, opts, function(result)
+		if status_win:is_closed() then
+			return
 		end
-		return true
-	else
-		utils.notify("Submission failed: " .. result.message, "ERROR")
-		if result.error then
-			utils.notify(result.error, "ERROR")
+
+		if result.success then
+			-- If provider supports status tracking and we have a submission ID, start tracking
+			if provider.get_status and result.submission_id then
+				status_win:update({
+					"Submission ID: " .. result.submission_id,
+					"Status: Checking status...",
+					"",
+					"⏳ Please wait...",
+				})
+
+				-- Poll submission status
+				local timer = vim.loop.new_timer()
+				status_win:set_timer(timer)
+
+				local function update_status()
+					if status_win:is_closed() then
+						timer:stop()
+						return
+					end
+
+					provider.get_status(result.submission_id, function(status)
+						if status_win:is_closed() then
+							timer:stop()
+							return
+						end
+
+						if not status then
+							status_win:close()
+							utils.notify("Failed to get submission status", "ERROR")
+							timer:stop()
+							return
+						end
+
+						-- Build status display (same logic as ui.lua)
+						local lines = {
+							"Submission ID: " .. result.submission_id,
+							"Status: " .. status.status_text,
+							"",
+						}
+
+						if status.test_cases_total and status.test_cases_total > 0 then
+							local progress = ""
+							if status.test_results then
+								for _, res in ipairs(status.test_results) do
+									if res == "AC" or res == "Accepted" then
+										progress = progress .. "✓"
+									elseif res == "WA" or res == "Wrong Answer" then
+										progress = progress .. "✗"
+									elseif res == "TLE" or res == "Time Limit Exceeded" then
+										progress = progress .. "T"
+									elseif res == "Running" then
+										progress = progress .. "?"
+									else
+										progress = progress .. "-"
+									end
+								end
+							end
+							table.insert(lines, string.format("Test cases: [%s] %d / %d", progress, status.test_cases_done or 0, status.test_cases_total))
+						end
+
+						status_win:update(lines)
+
+						-- Stop polling if done
+						if status.done then
+							timer:stop()
+							utils.notify("Submission complete: " .. status.status_text, status.status_text:match("Accept") and "INFO" or "WARN")
+
+							local cfg = require("competitest.config").get_global_config()
+							if cfg.submit and cfg.submit.ui and cfg.submit.ui.auto_close_on_success then
+								if status.status_text:match("Accept") then
+									vim.defer_fn(function()
+										status_win:close()
+									end, 3000)
+								end
+							end
+						end
+					end)
+				end
+
+				-- Initial update
+				update_status()
+
+				-- Poll every 250ms
+				timer:start(250, 250, vim.schedule_wrap(update_status))
+			else
+				-- No status tracking, just show success
+				status_win:close()
+				utils.notify("Submitted successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
+			end
+		else
+			status_win:close()
+			utils.notify("Submission failed: " .. result.message, "ERROR")
+			if result.error then
+				utils.notify(result.error, "ERROR")
+			end
 		end
-		return false
-	end
+	end)
 end
 
 -- Load all providers when module is first required

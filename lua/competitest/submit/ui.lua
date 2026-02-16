@@ -181,15 +181,10 @@ function M.show_file_picker_nui(files, current_file, callback)
 	menu:mount()
 end
 
----Show submission status in a floating window with live updates
----@param provider competitest.SubmitProvider
----@param submission_id string
-function M.show_submission_status(provider, submission_id)
-	if not provider.get_status then
-		utils.notify("Submission tracking not supported for " .. provider.name, "WARN")
-		return
-	end
-
+---Create a status window that can be updated progressively
+---@param title string window title
+---@return table status_window object with update() and close() methods
+function M.create_status_window(title)
 	local Popup = require("nui.popup")
 	local config = require("competitest.config").get_global_config()
 
@@ -199,7 +194,7 @@ function M.show_submission_status(provider, submission_id)
 		border = {
 			style = config.floating_border or "rounded",
 			text = {
-				top = " Submission Status ",
+				top = " " .. title .. " ",
 				top_align = "center",
 			},
 		},
@@ -215,100 +210,157 @@ function M.show_submission_status(provider, submission_id)
 
 	popup:mount()
 
-	-- Close on q or <Esc>
-	popup:map("n", "q", function()
-		popup:unmount()
-	end, { noremap = true })
-	popup:map("n", "<Esc>", function()
-		popup:unmount()
-	end, { noremap = true })
+	local timer = nil
+	local closed = false
+
+	-- Close handler
+	local function close_window()
+		if closed then return end
+		closed = true
+		if timer then
+			timer:stop()
+			timer:close()
+			timer = nil
+		end
+		if popup.bufnr and api.nvim_buf_is_valid(popup.bufnr) then
+			popup:unmount()
+		end
+	end
+
+	-- Setup close keymaps
+	popup:map("n", "q", close_window, { noremap = true })
+	popup:map("n", "Q", close_window, { noremap = true })
+	popup:map("n", "<Esc>", close_window, { noremap = true })
+
+	return {
+		popup = popup,
+		timer = nil,
+		closed = closed,
+		---Update window content
+		---@param lines string[] lines to display
+		update = function(self, lines)
+			if closed then return end
+			vim.schedule(function()
+				if popup.bufnr and api.nvim_buf_is_valid(popup.bufnr) then
+					api.nvim_buf_set_lines(popup.bufnr, 0, -1, false, lines)
+				end
+			end)
+		end,
+		---Set timer for polling
+		---@param timer_obj table vim.loop timer
+		set_timer = function(self, timer_obj)
+			self.timer = timer_obj
+		end,
+		---Close the window
+		close = close_window,
+		---Check if window is closed
+		is_closed = function(self)
+			return closed
+		end,
+	}
+end
+
+---Show submission status in a floating window with live updates
+---@param provider competitest.SubmitProvider
+---@param submission_id string
+function M.show_submission_status(provider, submission_id)
+	if not provider.get_status then
+		utils.notify("Submission tracking not supported for " .. provider.name, "WARN")
+		return
+	end
+
+	local status_win = M.create_status_window("Submission Status")
+
+	-- Initial message
+	status_win:update({
+		"Submission ID: " .. submission_id,
+		"Status: Checking status...",
+		"",
+		"⏳ Please wait..."
+	})
 
 	-- Poll submission status
 	local timer = vim.loop.new_timer()
+	status_win:set_timer(timer)
+
 	local function update_status()
-		local status = provider.get_status(submission_id)
-		if not status then
-			popup:unmount()
-			utils.notify("Failed to get submission status", "ERROR")
+		if status_win:is_closed() then
 			timer:stop()
 			return
 		end
 
-		-- Build status display
-		local lines = {
-			"Submission ID: " .. submission_id,
-			"Status: " .. status.status_text,
-			"",
-		}
+		provider.get_status(submission_id, function(status)
+			if status_win:is_closed() then
+				timer:stop()
+				return
+			end
 
-		if status.test_cases_total and status.test_cases_total > 0 then
-			local progress = ""
-			if status.test_results then
-				for _, result in ipairs(status.test_results) do
-					if result == "AC" or result == "Accepted" then
-						progress = progress .. "."
-					elseif result == "WA" or result == "Wrong Answer" then
-						progress = progress .. "x"
-					elseif result == "TLE" or result == "Time Limit Exceeded" then
-						progress = progress .. "T"
-					elseif result == "Running" then
-						progress = progress .. "?"
-					else
-						progress = progress .. "-"
+			if not status then
+				status_win:close()
+				utils.notify("Failed to get submission status", "ERROR")
+				timer:stop()
+				return
+			end
+
+			-- Build status display
+			local lines = {
+				"Submission ID: " .. submission_id,
+				"Status: " .. status.status_text,
+				"",
+			}
+
+			if status.test_cases_total and status.test_cases_total > 0 then
+				local progress = ""
+				if status.test_results then
+					for _, result in ipairs(status.test_results) do
+						if result == "AC" or result == "Accepted" then
+							progress = progress .. "."
+						elseif result == "WA" or result == "Wrong Answer" then
+							progress = progress .. "x"
+						elseif result == "TLE" or result == "Time Limit Exceeded" then
+							progress = progress .. "T"
+						elseif result == "Running" then
+							progress = progress .. "?"
+						else
+							progress = progress .. "-"
+						end
+					end
+				end
+				table.insert(lines, string.format("Test cases: [%s] %d / %d", progress, status.test_cases_done or 0, status.test_cases_total))
+			end
+
+			if status.cpu_time then
+				table.insert(lines, "Time: " .. status.cpu_time)
+			end
+
+			if status.score then
+				table.insert(lines, "Score: " .. status.score)
+			end
+
+			if status.compile_error then
+				table.insert(lines, "")
+				table.insert(lines, "Compilation Error:")
+				for err_line in status.compile_error:gmatch("[^\r\n]+") do
+					table.insert(lines, "  " .. err_line)
+				end
+			end
+
+			-- Update window
+			status_win:update(lines)
+
+			-- Stop polling if done
+			if status.done then
+				timer:stop()
+				local cfg = require("competitest.config").get_global_config()
+				if cfg.submit and cfg.submit.ui and cfg.submit.ui.auto_close_on_success then
+					if status.status_text:match("Accept") then
+						vim.defer_fn(function()
+							status_win:close()
+						end, 3000)
 					end
 				end
 			end
-			table.insert(lines, string.format("Test cases: [%s] %d / %d", progress, status.test_cases_done or 0, status.test_cases_total))
-		end
-
-		if status.cpu_time then
-			table.insert(lines, "Time: " .. status.cpu_time)
-		end
-
-		if status.score then
-			table.insert(lines, "Score: " .. status.score)
-		end
-
-		if status.compile_error then
-			table.insert(lines, "")
-			table.insert(lines, "Compilation Error:")
-			for err_line in status.compile_error:gmatch("[^\r\n]+") do
-				table.insert(lines, "  " .. err_line)
-			end
-		end
-
-		-- Update popup content
-		vim.schedule(function()
-			if popup.bufnr and api.nvim_buf_is_valid(popup.bufnr) then
-				api.nvim_buf_set_lines(popup.bufnr, 0, -1, false, lines)
-
-				-- Apply syntax highlighting
-				local ns_id = api.nvim_create_namespace("competitest_submit")
-				api.nvim_buf_clear_namespace(popup.bufnr, ns_id, 0, -1)
-
-				-- Highlight status line based on result
-				if status.done then
-					local hl_group = status.status_text:match("Accept") and "CompetiTestCorrect" or "CompetiTestWrong"
-					api.nvim_buf_add_highlight(popup.bufnr, ns_id, hl_group, 1, 0, -1)
-				else
-					api.nvim_buf_add_highlight(popup.bufnr, ns_id, "CompetiTestRunning", 1, 0, -1)
-				end
-			end
 		end)
-
-		-- Stop polling if done
-		if status.done then
-			timer:stop()
-			if config.submit and config.submit.ui and config.submit.ui.auto_close_on_success then
-				if status.status_text:match("Accept") then
-					vim.defer_fn(function()
-						if popup.bufnr and api.nvim_buf_is_valid(popup.bufnr) then
-							popup:unmount()
-						end
-					end, 3000)
-				end
-			end
-		end
 	end
 
 	-- Initial update
