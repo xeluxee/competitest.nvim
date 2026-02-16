@@ -93,9 +93,11 @@ local function parse_kattisrc(filepath)
 			if section then
 				current_section = section
 			else
-				-- Key-value pair
-				local key, value = line:match("^%s*([^=]+)%s*=%s*(.+)%s*$")
+				-- Key-value pair (supports both ':' and '=' delimiters)
+				local key, value = line:match("^%s*([^:=]+)%s*[:=]%s*(.+)%s*$")
 				if key and value and current_section then
+					key = key:gsub("%s+$", "") -- trim trailing whitespace from key
+					value = value:gsub("^%s+", ""):gsub("%s+$", "") -- trim whitespace from value
 					if current_section == "user" then
 						cfg.user[key] = value
 					elseif current_section == "kattis" then
@@ -187,10 +189,19 @@ end
 
 ---Guess language from file extension
 ---@param filepath string
----@return string? language Kattis language name or nil
+---@return string language Kattis language name
 local function guess_language(filepath)
-	local ext = vim.fn.fnamemodify(filepath, ":e")
-	return LANGUAGE_GUESS[ext:lower()]
+	local ext = vim.fn.fnamemodify(filepath, ":e"):lower()
+
+	-- Try known mappings first
+	if LANGUAGE_GUESS[ext] then
+		return LANGUAGE_GUESS[ext]
+	end
+
+	-- Fallback: capitalize extension and use as-is
+	-- e.g., "zig" -> "Zig", "odin" -> "Odin"
+	-- Let Kattis validate if it's supported
+	return ext:sub(1, 1):upper() .. ext:sub(2)
 end
 
 ---Guess problem ID from filename
@@ -274,15 +285,8 @@ end
 ---@param opts competitest.SubmitOptions
 ---@return competitest.SubmissionResult
 function M.submit_multiple(files, opts)
-	-- Detect language
+	-- Detect language (always returns something, never nil)
 	local language = opts.language or guess_language(files[1])
-	if not language then
-		return {
-			success = false,
-			message = "Could not detect language from file extension",
-			error = "Supported extensions: " .. table.concat(vim.tbl_keys(LANGUAGE_GUESS), ", "),
-		}
-	end
 
 	-- Detect problem ID
 	local problem = guess_problem_id(files[1], opts)
@@ -435,9 +439,5 @@ function M.get_status(submission_id)
 		done = status.status_id > 5, -- Running status is 5
 	}
 end
-
--- Auto-register provider
-local submit = require("competitest.submit")
-submit.register_provider(M)
 
 return M
