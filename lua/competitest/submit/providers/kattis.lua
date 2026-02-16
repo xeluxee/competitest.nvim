@@ -1,6 +1,7 @@
 ---Kattis submit provider
 ---@module "competitest.submit.providers.kattis"
 local utils = require("competitest.utils")
+local luv = vim.uv and vim.uv or vim.loop
 local M = {}
 
 M.name = "kattis"
@@ -249,193 +250,333 @@ local function guess_mainclass(language, files)
 	return nil
 end
 
----Login to Kattis
----@return string? cookies on success, nil on failure
-local function login()
-	local login_args = {}
-	table.insert(login_args, string.format("-d 'user=%s'", config.username))
-	table.insert(login_args, "-d 'script=true'")
+---Login to Kattis (async)
+---@param callback fun(cookies: string?) called with cookies file path or nil on failure
+local function login_async(callback)
+	local cookie_file = "/tmp/kattis_cookies_" .. vim.fn.getpid() .. ".txt"
+
+	-- Build curl arguments
+	local args = {
+		"-sS",
+		"-c", cookie_file,
+		"-d", "user=" .. config.username,
+		"-d", "script=true",
+	}
 
 	if config.token then
-		table.insert(login_args, string.format("-d 'token=%s'", config.token))
+		table.insert(args, "-d")
+		table.insert(args, "token=" .. config.token)
 	elseif config.password then
-		table.insert(login_args, string.format("-d 'password=%s'", config.password))
+		table.insert(args, "-d")
+		table.insert(args, "password=" .. config.password)
 	end
 
-	local cmd = string.format(
-		"curl -sS -c /tmp/kattis_cookies_%s.txt %s '%s'",
-		vim.fn.getpid(),
-		table.concat(login_args, " "),
-		config.loginurl
-	)
+	table.insert(args, config.loginurl)
 
-	local result = vim.fn.system(cmd)
-	local exit_code = vim.v.shell_error
+	-- Create pipes for stdout/stderr
+	local stdout = luv.new_pipe(false)
+	local stderr = luv.new_pipe(false)
+	local stdout_data = {}
+	local stderr_data = {}
 
-	if exit_code ~= 0 then
-		return nil
+	-- Spawn curl process
+	local handle
+	handle = luv.spawn("curl", {
+		args = args,
+		stdio = {nil, stdout, stderr}
+	}, vim.schedule_wrap(function(code, signal)
+		-- Process completed
+		stdout:close()
+		stderr:close()
+
+		if code == 0 then
+			callback(cookie_file)
+		else
+			callback(nil)
+		end
+	end))
+
+	if not handle then
+		callback(nil)
+		return
 	end
 
-	return "/tmp/kattis_cookies_" .. vim.fn.getpid() .. ".txt"
+	-- Read stdout
+	stdout:read_start(function(err, data)
+		if err then
+			return
+		end
+		if data then
+			table.insert(stdout_data, data)
+		end
+	end)
+
+	-- Read stderr
+	stderr:read_start(function(err, data)
+		if err then
+			return
+		end
+		if data then
+			table.insert(stderr_data, data)
+		end
+	end)
 end
 
----Submit files to Kattis
+---Submit files to Kattis (async)
 ---@param files string[] list of file paths
 ---@param opts competitest.SubmitOptions
----@return competitest.SubmissionResult
-function M.submit_multiple(files, opts)
+---@param callback fun(result: competitest.SubmissionResult)
+function M.submit_multiple(files, opts, callback)
 	-- Detect language (always returns something, never nil)
 	local language = opts.language or guess_language(files[1])
 
 	-- Detect problem ID
 	local problem = guess_problem_id(files[1], opts)
 	if not problem then
-		return {
-			success = false,
-			message = "Could not detect problem ID",
-		}
+		vim.schedule(function()
+			callback({
+				success = false,
+				message = "Could not detect problem ID",
+			})
+		end)
+		return
 	end
 
 	-- Guess mainclass if needed
 	local mainclass = opts.mainclass or guess_mainclass(language, files) or ""
 
-	-- Login
-	local cookies = login()
-	if not cookies then
-		return {
-			success = false,
-			message = "Login failed",
-			error = "Check your .kattisrc credentials",
+	-- Login asynchronously
+	login_async(function(cookies)
+		if not cookies then
+			vim.schedule(function()
+				callback({
+					success = false,
+					message = "Login failed",
+					error = "Check your .kattisrc credentials",
+				})
+			end)
+			return
+		end
+
+		-- Build curl arguments for multipart form submission
+		local args = {
+			"-sS",
+			"-b", cookies,
+			"-F", "submit=true",
+			"-F", "submit_ctr=2",
+			"-F", "language=" .. language,
+			"-F", "mainclass=" .. mainclass,
+			"-F", "problem=" .. problem,
+			"-F", "tag=",
+			"-F", "script=true",
 		}
-	end
 
-	-- Build multipart form data
-	-- Note: Each -F argument must be properly quoted to avoid shell interpretation
-	local form_parts = {}
-	table.insert(form_parts, "-F 'submit=true'")
-	table.insert(form_parts, "-F 'submit_ctr=2'")
-	table.insert(form_parts, string.format("-F 'language=%s'", language))
-	table.insert(form_parts, string.format("-F 'mainclass=%s'", mainclass))
-	table.insert(form_parts, string.format("-F 'problem=%s'", problem))
-	table.insert(form_parts, "-F 'tag='")
-	table.insert(form_parts, "-F 'script=true'")
+		-- Add files
+		for _, file in ipairs(files) do
+			table.insert(args, "-F")
+			table.insert(args, "sub_file[]=@" .. file)
+		end
 
-	-- Add files (must quote entire -F argument including brackets)
-	for _, file in ipairs(files) do
-		table.insert(form_parts, string.format("-F 'sub_file[]=@%s'", file))
-	end
+		table.insert(args, config.submissionurl)
 
-	local cmd = string.format(
-		"curl -sS -b %s %s '%s'",
-		cookies,
-		table.concat(form_parts, " "),
-		config.submissionurl
-	)
+		-- Create pipes for stdout/stderr
+		local stdout = luv.new_pipe(false)
+		local stderr = luv.new_pipe(false)
+		local stdout_data = {}
+		local stderr_data = {}
 
-	local result = vim.fn.system(cmd)
-	local exit_code = vim.v.shell_error
+		-- Spawn curl process
+		local handle
+		handle = luv.spawn("curl", {
+			args = args,
+			stdio = {nil, stdout, stderr}
+		}, vim.schedule_wrap(function(code, signal)
+			-- Process completed
+			stdout:close()
+			stderr:close()
 
-	-- Clean up cookies
-	vim.fn.delete(cookies)
+			-- Clean up cookies
+			vim.fn.delete(cookies)
 
-	if exit_code ~= 0 then
-		return {
-			success = false,
-			message = "Submission request failed",
-			error = result,
-		}
-	end
+			if code ~= 0 then
+				callback({
+					success = false,
+					message = "Submission request failed",
+					error = table.concat(stderr_data, ""),
+				})
+				return
+			end
 
-	-- Parse submission ID from response
-	local submission_id = result:match("Submission ID: (%d+)")
+			-- Parse submission ID from response
+			local response = table.concat(stdout_data, "")
+			local submission_id = response:match("Submission ID: (%d+)")
 
-	return {
-		success = true,
-		submission_id = submission_id,
-		message = string.format("Submitted %s to problem %s", #files == 1 and "file" or (#files .. " files"), problem),
-	}
+			callback({
+				success = true,
+				submission_id = submission_id,
+				message = string.format("Submitted %s to problem %s", #files == 1 and "file" or (#files .. " files"), problem),
+			})
+		end))
+
+		if not handle then
+			vim.schedule(function()
+				callback({
+					success = false,
+					message = "Failed to spawn curl process",
+				})
+			end)
+			return
+		end
+
+		-- Read stdout
+		stdout:read_start(function(err, data)
+			if err then
+				return
+			end
+			if data then
+				table.insert(stdout_data, data)
+			end
+		end)
+
+		-- Read stderr
+		stderr:read_start(function(err, data)
+			if err then
+				return
+			end
+			if data then
+				table.insert(stderr_data, data)
+			end
+		end)
+	end)
 end
 
 ---Submit single file (wrapper around submit_multiple)
 ---@param bufnr integer
 ---@param opts competitest.SubmitOptions
----@return competitest.SubmissionResult
-function M.submit(bufnr, opts)
+---@param callback fun(result: competitest.SubmissionResult)
+function M.submit(bufnr, opts, callback)
 	local filepath = vim.api.nvim_buf_get_name(bufnr)
-	return M.submit_multiple({ filepath }, opts)
+	M.submit_multiple({ filepath }, opts, callback)
 end
 
----Get submission status
+---Get submission status (async)
 ---@param submission_id string
----@return competitest.SubmissionStatus?
-function M.get_status(submission_id)
+---@param callback fun(status: competitest.SubmissionStatus?)
+function M.get_status(submission_id, callback)
 	local url = string.format("%s/%s?json", config.submissionsurl, submission_id)
 
-	-- Login to get cookies
-	local cookies = login()
-	if not cookies then
-		return nil
-	end
-
-	local cmd = string.format("curl -sS -b %s '%s'", cookies, url)
-	local result = vim.fn.system(cmd)
-	local exit_code = vim.v.shell_error
-
-	vim.fn.delete(cookies)
-
-	if exit_code ~= 0 then
-		return nil
-	end
-
-	-- Parse JSON response
-	local ok, status = pcall(vim.json.decode, result)
-	if not ok then
-		return nil
-	end
-
-	-- Parse test case results from row_html
-	local test_results = {}
-	if status.row_html then
-		for match in status.row_html:gmatch('<i class="([^"]*)"') do
-			if match:match("accepted") then
-				table.insert(test_results, "AC")
-			elseif match:match("rejected") then
-				table.insert(test_results, "WA")
-			elseif match:match("is%-empty") then
-				break
-			end
+	-- Login to get cookies asynchronously
+	login_async(function(cookies)
+		if not cookies then
+			vim.schedule(function()
+				callback(nil)
+			end)
+			return
 		end
-	end
 
-	local testcase_total = status.row_html and (select(2, status.row_html:gsub("<i", "")) - 1) or 0
+		-- Build curl arguments
+		local args = {
+			"-sS",
+			"-b", cookies,
+			url,
+		}
 
-	-- Status mapping from kattis-cli
-	local STATUS_MAP = {
-		[0] = "New",
-		[1] = "New",
-		[2] = "Waiting for compile",
-		[3] = "Compiling",
-		[4] = "Waiting for run",
-		[5] = "Running",
-		[6] = "Judge Error",
-		[8] = "Compile Error",
-		[9] = "Run Time Error",
-		[10] = "Memory Limit Exceeded",
-		[11] = "Output Limit Exceeded",
-		[12] = "Time Limit Exceeded",
-		[13] = "Illegal Function",
-		[14] = "Wrong Answer",
-		[16] = "Accepted",
-	}
+		-- Create pipes for stdout/stderr
+		local stdout = luv.new_pipe(false)
+		local stderr = luv.new_pipe(false)
+		local stdout_data = {}
 
-	return {
-		status_id = status.status_id,
-		status_text = STATUS_MAP[status.status_id] or ("Unknown (" .. status.status_id .. ")"),
-		test_cases_done = status.testcase_index or 0,
-		test_cases_total = testcase_total,
-		test_results = test_results,
-		done = status.status_id > 5, -- Running status is 5
-	}
+		-- Spawn curl process
+		local handle
+		handle = luv.spawn("curl", {
+			args = args,
+			stdio = {nil, stdout, stderr}
+		}, vim.schedule_wrap(function(code, signal)
+			-- Process completed
+			stdout:close()
+			stderr:close()
+
+			-- Clean up cookies
+			vim.fn.delete(cookies)
+
+			if code ~= 0 then
+				callback(nil)
+				return
+			end
+
+			-- Parse JSON response
+			local response = table.concat(stdout_data, "")
+			local ok, status = pcall(vim.json.decode, response)
+			if not ok then
+				callback(nil)
+				return
+			end
+
+			-- Parse test case results from row_html
+			local test_results = {}
+			if status.row_html then
+				for match in status.row_html:gmatch('<i class="([^"]*)"') do
+					if match:match("accepted") then
+						table.insert(test_results, "AC")
+					elseif match:match("rejected") then
+						table.insert(test_results, "WA")
+					elseif match:match("is%-empty") then
+						break
+					end
+				end
+			end
+
+			local testcase_total = status.row_html and (select(2, status.row_html:gsub("<i", "")) - 1) or 0
+
+			-- Status mapping from kattis-cli
+			local STATUS_MAP = {
+				[0] = "New",
+				[1] = "New",
+				[2] = "Waiting for compile",
+				[3] = "Compiling",
+				[4] = "Waiting for run",
+				[5] = "Running",
+				[6] = "Judge Error",
+				[8] = "Compile Error",
+				[9] = "Run Time Error",
+				[10] = "Memory Limit Exceeded",
+				[11] = "Output Limit Exceeded",
+				[12] = "Time Limit Exceeded",
+				[13] = "Illegal Function",
+				[14] = "Wrong Answer",
+				[16] = "Accepted",
+			}
+
+			callback({
+				status_id = status.status_id,
+				status_text = STATUS_MAP[status.status_id] or ("Unknown (" .. status.status_id .. ")"),
+				test_cases_done = status.testcase_index or 0,
+				test_cases_total = testcase_total,
+				test_results = test_results,
+				done = status.status_id > 5, -- Running status is 5
+			})
+		end))
+
+		if not handle then
+			vim.schedule(function()
+				callback(nil)
+			end)
+			return
+		end
+
+		-- Read stdout
+		stdout:read_start(function(err, data)
+			if err then
+				return
+			end
+			if data then
+				table.insert(stdout_data, data)
+			end
+		end)
+
+		-- Read stderr (ignore, we just need it for the pipe)
+		stderr:read_start(function(err, data) end)
+	end)
 end
 
 return M

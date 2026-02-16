@@ -153,25 +153,33 @@ function M.submit_multiple(provider_name, files, opts)
 		return false
 	end
 
-	-- Perform the submission
-	local result = provider.submit_multiple(files, opts)
+	-- Show status window immediately with "Submitting..." message
+	local ui = require("competitest.submit.ui")
+	local status_win = ui.show_submission_progress()
+	status_win:update("Submitting " .. #files .. " file(s)...")
 
-	if result.success then
-		utils.notify("Submitted " .. #files .. " files successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
+	-- Perform the submission asynchronously
+	provider.submit_multiple(files, opts, function(result)
+		if result.success then
+			utils.notify("Submitted successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
 
-		-- If provider supports status tracking and we have a submission ID, start tracking
-		if provider.get_status and result.submission_id then
-			local ui = require("competitest.submit.ui")
-			ui.show_submission_status(provider, result.submission_id)
+			-- If provider supports status tracking and we have a submission ID, start tracking
+			if provider.get_status and result.submission_id then
+				status_win:set_submission_id(result.submission_id)
+				ui.start_status_polling(provider, result.submission_id, status_win)
+			else
+				status_win:close()
+			end
+		else
+			status_win:close()
+			utils.notify("Submission failed: " .. result.message, "ERROR")
+			if result.error then
+				utils.notify(result.error, "ERROR")
+			end
 		end
-		return true
-	else
-		utils.notify("Submission failed: " .. result.message, "ERROR")
-		if result.error then
-			utils.notify(result.error, "ERROR")
-		end
-		return false
-	end
+	end)
+
+	return true -- async operation started
 end
 
 ---Submit a solution using the specified provider
@@ -219,25 +227,33 @@ function M.submit(provider_name, bufnr, opts)
 		return false
 	end
 
-	-- Perform the submission
-	local result = provider.submit(bufnr, opts)
+	-- Show status window immediately with "Submitting..." message
+	local ui = require("competitest.submit.ui")
+	local status_win = ui.show_submission_progress()
+	status_win:update("Submitting...")
 
-	if result.success then
-		utils.notify("Submitted successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
+	-- Perform the submission asynchronously
+	provider.submit(bufnr, opts, function(result)
+		if result.success then
+			utils.notify("Submitted successfully!" .. (result.submission_id and (" (ID: " .. result.submission_id .. ")") or ""), "INFO")
 
-		-- If provider supports status tracking and we have a submission ID, start tracking
-		if provider.get_status and result.submission_id then
-			local ui = require("competitest.submit.ui")
-			ui.show_submission_status(provider, result.submission_id)
+			-- If provider supports status tracking and we have a submission ID, start tracking
+			if provider.get_status and result.submission_id then
+				status_win:set_submission_id(result.submission_id)
+				ui.start_status_polling(provider, result.submission_id, status_win)
+			else
+				status_win:close()
+			end
+		else
+			status_win:close()
+			utils.notify("Submission failed: " .. result.message, "ERROR")
+			if result.error then
+				utils.notify(result.error, "ERROR")
+			end
 		end
-		return true
-	else
-		utils.notify("Submission failed: " .. result.message, "ERROR")
-		if result.error then
-			utils.notify(result.error, "ERROR")
-		end
-		return false
-	end
+	end)
+
+	return true -- async operation started
 end
 
 -- Load all providers when module is first required
