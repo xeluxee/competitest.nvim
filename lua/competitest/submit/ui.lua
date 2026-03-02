@@ -38,35 +38,31 @@ function M.show_file_picker_snacks(files, current_file, callback)
 
 	-- Build items for picker
 	local items = {}
-	local preselect_idx = nil
 	for i, file in ipairs(files) do
 		local basename = vim.fn.fnamemodify(file, ":t")
 		table.insert(items, {
+			idx = i,
+			score = i,
 			text = basename,
 			file = file,
 		})
-		if file == current_file then
-			preselect_idx = i
-		end
 	end
 
-	-- Use snacks.picker with minimal config, trust user's snacks configuration
-	local result = snacks.picker.pick(items, {
-		prompt = "Select files to submit",
-		multi = true,
-		current = preselect_idx,
+	-- Use snacks.picker with custom items
+	snacks.picker({
+		title = "Select files to submit",
+		items = items,
+		format = function(item)
+			return { { item.text } }
+		end,
+		confirm = function(picker, item)
+			if item and item.file then
+				callback({ item.file })
+			else
+				callback(nil)
+			end
+		end,
 	})
-
-	-- Extract file paths from selected items
-	if result and #result > 0 then
-		local selected_files = {}
-		for _, item in ipairs(result) do
-			table.insert(selected_files, item.file)
-		end
-		callback(selected_files)
-	else
-		callback(nil)
-	end
 end
 
 ---Multi-select picker using nui.nvim (fallback)

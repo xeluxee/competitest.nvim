@@ -159,8 +159,16 @@ function M.submit_multiple(provider_name, files, opts)
 	-- Perform the submission asynchronously
 	provider.submit_multiple(files, opts, function(result)
 		if result.success then
+			-- Build submission URL (provider-specific)
+			local submission_url = nil
+			if provider.name == "kattis" and result.submission_id then
+				submission_url = string.format("https://open.kattis.com/submissions/%s", result.submission_id)
+			end
+
 			local msg = "Submitted successfully!"
-			if result.submission_id then
+			if submission_url then
+				msg = msg .. " - View: " .. submission_url
+			elseif result.submission_id then
 				msg = msg .. " (ID: " .. result.submission_id .. ")"
 			end
 			utils.notify(msg, "INFO")
@@ -231,8 +239,16 @@ function M.submit(provider_name, bufnr, opts)
 	-- Perform the submission asynchronously
 	provider.submit(bufnr, opts, function(result)
 		if result.success then
+			-- Build submission URL (provider-specific)
+			local submission_url = nil
+			if provider.name == "kattis" and result.submission_id then
+				submission_url = string.format("https://open.kattis.com/submissions/%s", result.submission_id)
+			end
+
 			local msg = "Submitted successfully!"
-			if result.submission_id then
+			if submission_url then
+				msg = msg .. " - View: " .. submission_url
+			elseif result.submission_id then
 				msg = msg .. " (ID: " .. result.submission_id .. ")"
 			end
 			utils.notify(msg, "INFO")
@@ -260,14 +276,6 @@ function M.poll_submission_status(provider, submission_id)
 	local poll_count = 0
 	local max_polls = 240 -- 240 * 250ms = 60 seconds max
 	local completed = false -- Flag to ensure we only notify once
-
-	-- Build submission URL (provider-specific)
-	local submission_url = nil
-	if provider.name == "kattis" then
-		-- Get the kattis config to build URL
-		local kattis = require("competitest.submit.providers.kattis")
-		submission_url = string.format("https://open.kattis.com/submissions/%s", submission_id)
-	end
 
 	local timer = luv.new_timer()
 	local function poll()
@@ -315,10 +323,17 @@ function M.poll_submission_status(provider, submission_id)
 						timer:close()
 					end
 
-					-- Build final notification message
+					-- Build final notification message (just status, URL already shown in second notification)
 					local msg = status.status_text
-					if submission_url then
-						msg = msg .. " - View: " .. submission_url
+
+					-- Add test case info for failures
+					if not status.status_text:match("Accept") and status.test_cases_total and status.test_cases_total > 0 then
+						local failed = status.test_cases_total - (status.test_cases_done or 0)
+						if failed > 0 then
+							msg = msg .. string.format(" (failed %d/%d test cases)", failed, status.test_cases_total)
+						elseif status.test_cases_done and status.test_cases_done > 0 then
+							msg = msg .. string.format(" (%d/%d test cases)", status.test_cases_done, status.test_cases_total)
+						end
 					end
 
 					-- Choose notification level based on result

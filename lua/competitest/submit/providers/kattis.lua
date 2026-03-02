@@ -411,6 +411,18 @@ function M.submit_multiple(files, opts, callback)
 			local response = table.concat(stdout_data, "")
 			local submission_id = response:match("Submission ID: (%d+)")
 
+			if not submission_id then
+				-- Submission failed - Kattis returned an error message instead of submission ID
+				-- Clean up HTML tags for better readability
+				local error_msg = response:gsub("<br />", "\n"):gsub("<[^>]+>", "")
+				callback({
+					success = false,
+					message = "Kattis rejected submission",
+					error = error_msg,
+				})
+				return
+			end
+
 			callback({
 				success = true,
 				submission_id = submission_id,
