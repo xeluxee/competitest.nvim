@@ -269,31 +269,43 @@ function M.submit(provider_name, bufnr, opts)
 end
 
 ---Poll submission status in background and show final notification
+---RELIABLE VERSION: Matches kattis-cli.py pattern with retry logic and fallback notifications
 ---@param provider competitest.SubmitProvider
 ---@param submission_id string
 function M.poll_submission_status(provider, submission_id)
 	local luv = vim.uv and vim.uv or vim.loop
 	local poll_count = 0
 	local max_polls = 240 -- 240 * 250ms = 60 seconds max
-	local completed = false -- Flag to ensure we only notify once
+	local completed = false
+	local consecutive_failures = 0
+	local max_consecutive_failures = 5 -- Allow 5 transient failures before giving up
+
+	-- Build submission URL for fallback notifications (provider-specific)
+	local submission_url = nil
+	if provider.name == "kattis" then
+		submission_url = string.format("https://open.kattis.com/submissions/%s", submission_id)
+	end
 
 	local timer = luv.new_timer()
 	local function poll()
-		-- Don't poll if already completed
 		if completed then
 			return
 		end
 
 		poll_count = poll_count + 1
 
-		-- Stop after max polls
+		-- Timeout: ALWAYS show fallback notification (never leave user hanging)
 		if poll_count > max_polls then
 			completed = true
 			if timer and not timer:is_closing() then
 				timer:stop()
 				timer:close()
 			end
-			utils.notify("Submission status polling timed out", "WARN")
+			if submission_url then
+				utils.notify("Submission tracking timed out - View at: " .. submission_url, "WARN")
+			else
+				utils.notify("Submission tracking timed out", "WARN")
+			end
 			return
 		end
 
@@ -303,16 +315,30 @@ function M.poll_submission_status(provider, submission_id)
 			end
 
 			if not status then
-				-- Failed to get status, stop polling
-				completed = true
-				vim.schedule(function()
-					if timer and not timer:is_closing() then
-						timer:stop()
-						timer:close()
-					end
-				end)
+				-- Failed to get status - increment failure counter (retry logic)
+				consecutive_failures = consecutive_failures + 1
+
+				-- Too many consecutive failures: ALWAYS show fallback notification
+				if consecutive_failures >= max_consecutive_failures then
+					completed = true
+					vim.schedule(function()
+						if timer and not timer:is_closing() then
+							timer:stop()
+							timer:close()
+						end
+						if submission_url then
+							utils.notify("Failed to track submission - View at: " .. submission_url, "WARN")
+						else
+							utils.notify("Failed to track submission status", "WARN")
+						end
+					end)
+				end
+				-- Otherwise: retry on next poll (transient error tolerance)
 				return
 			end
+
+			-- Success: reset failure counter
+			consecutive_failures = 0
 
 			-- Check if judging is complete
 			if status.done then
@@ -323,7 +349,7 @@ function M.poll_submission_status(provider, submission_id)
 						timer:close()
 					end
 
-					-- Build final notification message (just status, URL already shown in second notification)
+					-- Build final notification message
 					local msg = status.status_text
 
 					-- Add test case info for failures
@@ -339,14 +365,14 @@ function M.poll_submission_status(provider, submission_id)
 					-- Choose notification level and icon based on result
 					local level, icon
 					if status.status_text:match("Accept") then
-						level = "INFO" -- Accepted (will appear green/positive in snacks.nvim)
-						icon = "" -- Check mark for success
+						level = "INFO"
+						icon = ""
 					else
-						-- All failures use ERROR level (red) with error icon
 						level = "ERROR"
-						icon = "" -- Error icon for failures
+						icon = ""
 					end
 
+					-- GUARANTEED third notification
 					utils.notify(msg, level, icon)
 				end)
 			end

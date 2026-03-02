@@ -301,25 +301,25 @@ local function login_async(callback)
 		return
 	end
 
-	-- Read stdout
-	stdout:read_start(vim.schedule_wrap(function(err, data)
+	-- Read stdout (must NOT be scheduled - needs to run before spawn callback)
+	stdout:read_start(function(err, data)
 		if err then
 			return
 		end
 		if data then
 			table.insert(stdout_data, data)
 		end
-	end))
+	end)
 
-	-- Read stderr
-	stderr:read_start(vim.schedule_wrap(function(err, data)
+	-- Read stderr (must NOT be scheduled - needs to run before spawn callback)
+	stderr:read_start(function(err, data)
 		if err then
 			return
 		end
 		if data then
 			table.insert(stderr_data, data)
 		end
-	end))
+	end)
 end
 
 ---Submit files to Kattis (async)
@@ -440,25 +440,25 @@ function M.submit_multiple(files, opts, callback)
 			return
 		end
 
-		-- Read stdout
-		stdout:read_start(vim.schedule_wrap(function(err, data)
+		-- Read stdout (must NOT be scheduled - needs to run before spawn callback)
+		stdout:read_start(function(err, data)
 			if err then
 				return
 			end
 			if data then
 				table.insert(stdout_data, data)
 			end
-		end))
+		end)
 
-		-- Read stderr
-		stderr:read_start(vim.schedule_wrap(function(err, data)
+		-- Read stderr (must NOT be scheduled - needs to run before spawn callback)
+		stderr:read_start(function(err, data)
 			if err then
 				return
 			end
 			if data then
 				table.insert(stderr_data, data)
 			end
-		end))
+		end)
 	end)
 end
 
@@ -471,12 +471,123 @@ function M.submit(bufnr, opts, callback)
 	M.submit_multiple({ filepath }, opts, callback)
 end
 
----Get submission status (async)
+---Get submission status using existing cookies (async, no login)
+---@param submission_id string
+---@param cookies string path to cookies file
+---@param callback fun(status: competitest.SubmissionStatus?)
+local function get_status_with_cookies(submission_id, cookies, callback)
+	local url = string.format("%s/%s?json", config.submissionsurl, submission_id)
+
+	-- Build curl arguments
+	local args = {
+		"-sS",
+		"-b", cookies,
+		url,
+	}
+
+	-- Create pipes for stdout/stderr
+	local stdout = luv.new_pipe(false)
+	local stderr = luv.new_pipe(false)
+	local stdout_data = {}
+
+	-- Spawn curl process
+	local handle
+	handle = luv.spawn("curl", {
+		args = args,
+		stdio = {nil, stdout, stderr}
+	}, vim.schedule_wrap(function(code, signal)
+		-- Process completed
+		stdout:close()
+		stderr:close()
+
+		if code ~= 0 then
+			callback(nil)
+			return
+		end
+
+		-- Parse JSON response
+		local response = table.concat(stdout_data, "")
+		local ok, status = pcall(vim.json.decode, response)
+		if not ok then
+			callback(nil)
+			return
+		end
+
+		-- Parse test case results from row_html
+		local test_results = {}
+		if status.row_html then
+			for match in status.row_html:gmatch('<i class="([^"]*)"') do
+				if match:match("accepted") then
+					table.insert(test_results, "AC")
+				elseif match:match("rejected") then
+					table.insert(test_results, "WA")
+				elseif match:match("is%-empty") then
+					break
+				end
+			end
+		end
+
+		local testcase_total = status.row_html and (select(2, status.row_html:gsub("<i", "")) - 1) or 0
+
+		-- Status mapping from kattis-cli
+		local STATUS_MAP = {
+			[0] = "New",
+			[1] = "New",
+			[2] = "Waiting for compile",
+			[3] = "Compiling",
+			[4] = "Waiting for run",
+			[5] = "Running",
+			[6] = "Judge Error",
+			[8] = "Compile Error",
+			[9] = "Run Time Error",
+			[10] = "Memory Limit Exceeded",
+			[11] = "Output Limit Exceeded",
+			[12] = "Time Limit Exceeded",
+			[13] = "Illegal Function",
+			[14] = "Wrong Answer",
+			[16] = "Accepted",
+		}
+
+		callback({
+			status_id = status.status_id,
+			status_text = STATUS_MAP[status.status_id] or ("Unknown (" .. status.status_id .. ")"),
+			test_cases_done = status.testcase_index or 0,
+			test_cases_total = testcase_total,
+			test_results = test_results,
+			done = status.status_id > 5, -- Running status is 5
+		})
+	end))
+
+	if not handle then
+		vim.schedule(function()
+			callback(nil)
+		end)
+		return
+	end
+
+	-- Read stdout (must NOT be scheduled - needs to run before spawn callback)
+	stdout:read_start(function(err, data)
+		if err then
+			return
+		end
+		if data then
+			table.insert(stdout_data, data)
+		end
+	end)
+
+	-- Read stderr (must NOT be scheduled - needs to run before spawn callback)
+	stderr:read_start(function(err, data)
+		if err then
+			return
+		end
+		-- Stderr data not needed for status polling, but handle errors gracefully
+	end)
+end
+
+---Get submission status (async) - logs in and calls get_status_with_cookies
 ---@param submission_id string
 ---@param callback fun(status: competitest.SubmissionStatus?)
 function M.get_status(submission_id, callback)
-	local url = string.format("%s/%s?json", config.submissionsurl, submission_id)
-
 	-- Login to get cookies asynchronously
 	login_async(function(cookies)
 		if not cookies then
@@ -486,114 +597,19 @@ function M.get_status(submission_id, callback)
 			return
 		end
 
-		-- Build curl arguments
-		local args = {
-			"-sS",
-			"-b", cookies,
-			url,
-		}
-
-		-- Create pipes for stdout/stderr
-		local stdout = luv.new_pipe(false)
-		local stderr = luv.new_pipe(false)
-		local stdout_data = {}
-
-		-- Spawn curl process
-		local handle
-		handle = luv.spawn("curl", {
-			args = args,
-			stdio = {nil, stdout, stderr}
-		}, vim.schedule_wrap(function(code, signal)
-			-- Process completed
-			stdout:close()
-			stderr:close()
-
-			-- Clean up cookies
+		-- Use the cookies to get status, then clean up
+		get_status_with_cookies(submission_id, cookies, function(status)
+			-- Clean up cookies after getting status
 			vim.fn.delete(cookies)
-
-			if code ~= 0 then
-				callback(nil)
-				return
-			end
-
-			-- Parse JSON response
-			local response = table.concat(stdout_data, "")
-			local ok, status = pcall(vim.json.decode, response)
-			if not ok then
-				callback(nil)
-				return
-			end
-
-			-- Parse test case results from row_html
-			local test_results = {}
-			if status.row_html then
-				for match in status.row_html:gmatch('<i class="([^"]*)"') do
-					if match:match("accepted") then
-						table.insert(test_results, "AC")
-					elseif match:match("rejected") then
-						table.insert(test_results, "WA")
-					elseif match:match("is%-empty") then
-						break
-					end
-				end
-			end
-
-			local testcase_total = status.row_html and (select(2, status.row_html:gsub("<i", "")) - 1) or 0
-
-			-- Status mapping from kattis-cli
-			local STATUS_MAP = {
-				[0] = "New",
-				[1] = "New",
-				[2] = "Waiting for compile",
-				[3] = "Compiling",
-				[4] = "Waiting for run",
-				[5] = "Running",
-				[6] = "Judge Error",
-				[8] = "Compile Error",
-				[9] = "Run Time Error",
-				[10] = "Memory Limit Exceeded",
-				[11] = "Output Limit Exceeded",
-				[12] = "Time Limit Exceeded",
-				[13] = "Illegal Function",
-				[14] = "Wrong Answer",
-				[16] = "Accepted",
-			}
-
-			callback({
-				status_id = status.status_id,
-				status_text = STATUS_MAP[status.status_id] or ("Unknown (" .. status.status_id .. ")"),
-				test_cases_done = status.testcase_index or 0,
-				test_cases_total = testcase_total,
-				test_results = test_results,
-				done = status.status_id > 5, -- Running status is 5
-			})
-		end))
-
-		if not handle then
-			vim.schedule(function()
-				callback(nil)
-			end)
-			return
-		end
-
-		-- Read stdout
-		stdout:read_start(vim.schedule_wrap(function(err, data)
-			if err then
-				return
-			end
-			if data then
-				table.insert(stdout_data, data)
-			end
-		end))
-
-		-- Read stderr
-		stderr:read_start(vim.schedule_wrap(function(err, data)
-			if err then
-				return
-			end
-			-- Stderr data not needed for status polling, but handle errors gracefully
-		end))
+			callback(status)
+		end)
 	end)
+end
+
+---Expose login_async for use by submit/init.lua
+---@param callback fun(cookies: string?)
+function M.login_async(callback)
+	return login_async(callback)
 end
 
 return M
