@@ -302,24 +302,24 @@ local function login_async(callback)
 	end
 
 	-- Read stdout
-	stdout:read_start(function(err, data)
+	stdout:read_start(vim.schedule_wrap(function(err, data)
 		if err then
 			return
 		end
 		if data then
 			table.insert(stdout_data, data)
 		end
-	end)
+	end))
 
 	-- Read stderr
-	stderr:read_start(function(err, data)
+	stderr:read_start(vim.schedule_wrap(function(err, data)
 		if err then
 			return
 		end
 		if data then
 			table.insert(stderr_data, data)
 		end
-	end)
+	end))
 end
 
 ---Submit files to Kattis (async)
@@ -441,24 +441,24 @@ function M.submit_multiple(files, opts, callback)
 		end
 
 		-- Read stdout
-		stdout:read_start(function(err, data)
+		stdout:read_start(vim.schedule_wrap(function(err, data)
 			if err then
 				return
 			end
 			if data then
 				table.insert(stdout_data, data)
 			end
-		end)
+		end))
 
 		-- Read stderr
-		stderr:read_start(function(err, data)
+		stderr:read_start(vim.schedule_wrap(function(err, data)
 			if err then
 				return
 			end
 			if data then
 				table.insert(stderr_data, data)
 			end
-		end)
+		end))
 	end)
 end
 
@@ -577,17 +577,22 @@ function M.get_status(submission_id, callback)
 		end
 
 		-- Read stdout
-		stdout:read_start(function(err, data)
+		stdout:read_start(vim.schedule_wrap(function(err, data)
 			if err then
 				return
 			end
 			if data then
 				table.insert(stdout_data, data)
 			end
-		end)
+		end))
 
-		-- Read stderr (ignore, we just need it for the pipe)
-		stderr:read_start(function(err, data) end)
+		-- Read stderr
+		stderr:read_start(vim.schedule_wrap(function(err, data)
+			if err then
+				return
+			end
+			-- Stderr data not needed for status polling, but handle errors gracefully
+		end))
 	end)
 end
 

@@ -34,9 +34,9 @@ local M = {}
 ---@field supports_multiple_files boolean whether this provider supports multi-file submissions
 ---@field setup fun(config: table): boolean, string? validate and store provider configuration
 ---@field can_submit fun(bufnr: integer, opts: competitest.SubmitOptions): boolean, string? check if this provider can handle the submission
----@field submit fun(bufnr: integer, opts: competitest.SubmitOptions): competitest.SubmissionResult perform the submission
----@field submit_multiple fun(files: string[], opts: competitest.SubmitOptions): competitest.SubmissionResult? perform multi-file submission (optional)
----@field get_status fun(submission_id: string): competitest.SubmissionStatus? get status of a submission (optional, for live tracking)
+---@field submit fun(bufnr: integer, opts: competitest.SubmitOptions, callback: fun(result: competitest.SubmissionResult)) perform the submission asynchronously
+---@field submit_multiple fun(files: string[], opts: competitest.SubmitOptions, callback: fun(result: competitest.SubmissionResult))? perform multi-file submission asynchronously (optional)
+---@field get_status fun(submission_id: string, callback: fun(status: competitest.SubmissionStatus?))? get status of a submission asynchronously (optional, for live tracking)
 
 ---Registry of all registered submit providers
 ---@type table<string, competitest.SubmitProvider>
@@ -336,17 +336,18 @@ function M.poll_submission_status(provider, submission_id)
 						end
 					end
 
-					-- Choose notification level based on result
-					local level = "INFO"
+					-- Choose notification level and icon based on result
+					local level, icon
 					if status.status_text:match("Accept") then
 						level = "INFO" -- Accepted (will appear green/positive in snacks.nvim)
-					elseif status.status_text:match("Wrong") or status.status_text:match("Time Limit") or status.status_text:match("Memory Limit") then
-						level = "WARN" -- Wrong/TLE/MLE (will appear yellow/orange)
+						icon = "" -- Check mark for success
 					else
-						level = "ERROR" -- Compilation errors, runtime errors (will appear red)
+						-- All failures use ERROR level (red) with error icon
+						level = "ERROR"
+						icon = "" -- Error icon for failures
 					end
 
-					utils.notify(msg, level)
+					utils.notify(msg, level, icon)
 				end)
 			end
 		end)

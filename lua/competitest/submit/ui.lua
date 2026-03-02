@@ -289,7 +289,14 @@ function M.start_status_polling(provider, submission_id, status_win)
 			if not status then
 				vim.schedule(function()
 					utils.notify("Failed to get submission status", "ERROR")
-					status_win:close()
+					if status_win.timer and not status_win.timer:is_closing() then
+						status_win.timer:stop()
+						status_win.timer:close()
+						status_win.timer = nil
+					end
+					if status_win.popup then
+						status_win.popup:unmount()
+					end
 				end)
 				return
 			end
@@ -340,9 +347,10 @@ function M.start_status_polling(provider, submission_id, status_win)
 			-- Update popup content
 			vim.schedule(function()
 				if not status_win.popup.bufnr or not api.nvim_buf_is_valid(status_win.popup.bufnr) then
-					if status_win.timer then
+					if status_win.timer and not status_win.timer:is_closing() then
 						status_win.timer:stop()
 						status_win.timer:close()
+						status_win.timer = nil
 					end
 					return
 				end
@@ -363,7 +371,7 @@ function M.start_status_polling(provider, submission_id, status_win)
 
 				-- Stop polling if done
 				if status.done then
-					if status_win.timer then
+					if status_win.timer and not status_win.timer:is_closing() then
 						status_win.timer:stop()
 						status_win.timer:close()
 						status_win.timer = nil
