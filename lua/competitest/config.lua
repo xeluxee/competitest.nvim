@@ -100,10 +100,14 @@
 ---@class (exact) competitest.Config.submit.ui
 ---@field auto_close_on_success boolean automatically close status window on successful submission (after 3 seconds)
 
+---@class (exact) competitest.Config.kattis
+---@field enable boolean whether Kattis provider is enabled (opt-in)
+---@field config_file string? path to .kattisrc file (defaults to auto-discovery)
+
 ---Submit configuration
 ---@class (exact) competitest.Config.submit
 ---@field ui competitest.Config.submit.ui submit UI options
----@field kattis table? Kattis provider configuration
+---@field kattis competitest.Config.kattis? Kattis provider configuration
 
 ---Default CompetiTest configuration
 ---@type competitest.Config
@@ -258,9 +262,7 @@ local default_config = {
 		ui = {
 			auto_close_on_success = true,
 		},
-		kattis = {
-			config_file = nil, -- auto-discover from ~/.kattisrc or /usr/local/etc/kattisrc
-		},
+		-- No provider defaults - users must explicitly enable and configure providers
 	},
 }
 

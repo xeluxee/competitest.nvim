@@ -7,23 +7,8 @@ local M = {}
 function M.setup(opts)
 	config.current_setup = config.update_config_table(config.current_setup, opts)
 
-	-- Initialize submit providers
-	if config.current_setup.submit then
-		local submit = require("competitest.submit")
-
-		-- Initialize Kattis provider if configured
-		if config.current_setup.submit.kattis then
-			local kattis = submit.get_provider("kattis")
-			if kattis then
-				local success, err = kattis.setup(config.current_setup.submit.kattis)
-				if not success then
-					vim.schedule(function()
-						vim.notify("CompetiTest.nvim: Kattis setup failed: " .. (err or "unknown error"), vim.log.levels.WARN, { title = "CompetiTest" })
-					end)
-				end
-			end
-		end
-	end
+	-- Load submit providers (they will only be initialized if explicitly configured)
+	require("competitest.submit")
 
 	if not competitest_loaded then
 		competitest_loaded = true

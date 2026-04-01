@@ -82,25 +82,38 @@ function M.list_providers()
 	return names
 end
 
----Auto-load all providers from submit/providers/ directory
----This scans the providers directory and requires each .lua file
+---Auto-load all providers that are explicitly enabled in user configuration
 function M.load_providers()
-	-- For now, we'll manually require known providers
-	-- In the future, this could scan the directory dynamically
+	local config_mod = require("competitest.config")
+	local submit_cfg = (config_mod.current_setup or {}).submit or {}
+
+	-- Map provider config keys to module paths
 	local provider_modules = {
-		"competitest.submit.providers.kattis",
-		-- Add more providers here as they're implemented
-		-- "competitest.submit.providers.codeforces",
-		-- "competitest.submit.providers.atcoder",
+		kattis = "competitest.submit.providers.kattis",
+		-- codeforces = "competitest.submit.providers.codeforces",
+		-- atcoder = "competitest.submit.providers.atcoder",
 	}
 
-	for _, module_name in ipairs(provider_modules) do
-		local ok, provider = pcall(require, module_name)
-		if ok and provider then
-			-- Provider should self-register in its module
-			-- But we can also handle explicit registration here
-			if not M.providers[provider.name] then
+	-- Only load and initialize providers that are explicitly enabled
+	for provider_name, module_name in pairs(provider_modules) do
+		local provider_cfg = submit_cfg[provider_name]
+		-- Provider must be a table with enable = true
+		if type(provider_cfg) == "table" and provider_cfg.enable == true then
+			local ok, provider = pcall(require, module_name)
+			if ok and provider then
 				M.register_provider(provider)
+
+				-- Call setup with the provider's config table
+				local success, err = provider.setup(provider_cfg)
+				if not success then
+					utils.notify(
+						"Provider '" .. provider_name .. "' setup failed: " .. (err or "unknown error"),
+						"WARN"
+					)
+					-- Provider remains registered; user will see error when trying to use
+				end
+			else
+				utils.notify("Failed to load provider module: " .. provider_name, "WARN")
 			end
 		end
 	end
