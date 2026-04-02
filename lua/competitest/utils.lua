@@ -4,8 +4,13 @@ local M = {}
 ---Show a CompetiTest notification with `vim.notify()`
 ---@param msg string message to display
 ---@param log_level string? a log level among the ones available in `vim.log.levels`, when `nil` it defaults to `ERROR`
-function M.notify(msg, log_level)
-	vim.notify("CompetiTest.nvim: " .. msg, vim.log.levels[log_level or "ERROR"], { title = "CompetiTest" })
+---@param icon string? optional icon to show in notification
+function M.notify(msg, log_level, icon)
+	local opts = { title = "CompetiTest" }
+	if icon then
+		opts.icon = icon
+	end
+	vim.notify("CompetiTest.nvim: " .. msg, vim.log.levels[log_level or "ERROR"], opts)
 end
 
 ---@alias competitest.StringModifier # CompetiTest string modifier

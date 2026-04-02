@@ -94,6 +94,20 @@
 ---@field open_received_problems boolean automatically open source files when receiving a single problem
 ---@field open_received_contests boolean automatically open source files when receiving a contest
 ---@field replace_received_testcases boolean this option only applies when receiving testcases: if `true` replace existing testcases with received ones, otherwise ask user what to do
+---@field submit competitest.Config.submit? submit configuration for online judges
+
+---Submit UI configuration
+---@class (exact) competitest.Config.submit.ui
+---@field auto_close_on_success boolean automatically close status window on successful submission (after 3 seconds)
+
+---@class (exact) competitest.Config.kattis
+---@field enable boolean whether Kattis provider is enabled (opt-in)
+---@field config_file string? path to .kattisrc file (defaults to auto-discovery)
+
+---Submit configuration
+---@class (exact) competitest.Config.submit
+---@field ui competitest.Config.submit.ui submit UI options
+---@field kattis competitest.Config.kattis? Kattis provider configuration
 
 ---Default CompetiTest configuration
 ---@type competitest.Config
@@ -243,6 +257,13 @@ local default_config = {
 	open_received_problems = true,
 	open_received_contests = true,
 	replace_received_testcases = false,
+
+	submit = {
+		ui = {
+			auto_close_on_success = true,
+		},
+		-- No provider defaults - users must explicitly enable and configure providers
+	},
 }
 
 local M = {}
@@ -335,6 +356,12 @@ function M.get_buffer_config(bufnr)
 		M.load_buffer_config(bufnr)
 	end
 	return M.buffer_configs[bufnr]
+end
+
+---Get global configuration (current setup)
+---@return competitest.Config # global configuration
+function M.get_global_config()
+	return M.current_setup or default_config
 end
 
 return M

@@ -7,6 +7,9 @@ local M = {}
 function M.setup(opts)
 	config.current_setup = config.update_config_table(config.current_setup, opts)
 
+	-- Load submit providers (they will only be initialized if explicitly configured)
+	require("competitest.submit")
+
 	if not competitest_loaded then
 		competitest_loaded = true
 
@@ -19,7 +22,7 @@ function M.setup(opts)
 			let wlen = len(words)
 
 			if wlen == 1 || wlen == 2 && !ending_space
-				return "add_testcase\nedit_testcase\ndelete_testcase\nconvert\nrun\nrun_no_compile\nshow_ui\nreceive"
+				return "add_testcase\nedit_testcase\ndelete_testcase\nconvert\nrun\nrun_no_compile\nshow_ui\nreceive\nsubmit\nsubmit_multiple"
 			elseif wlen == 2 || wlen == 3 && !ending_space
 				if wlen == 2
 					let lastword = words[-1]
